@@ -15,7 +15,10 @@ import { buffsForMember, computeCoverage } from '../utils/buffs';
 import { BuffCoverage, MissingBuffChip } from './BuffCoverage';
 import { CLASS_COLORS, CLASS_ICONS, RAID_COMP_REQUIREMENTS } from '../utils/wowData';
 import { countWindowAvailability, getAvailabilityForSlot, sortMembersForWindow } from '../utils/availability';
-import { CalendarDays, Clock3, Users, X, Wand2, AlertTriangle, UserMinus, UserPlus, Copy, Check } from 'lucide-react';
+import { CalendarDays, Clock3, Users, X, Wand2, AlertTriangle, UserMinus, UserPlus, Copy, Check, Link2 } from 'lucide-react';
+import { RaidGroups } from './RaidGroups';
+import { groupForMember, partialGroups, resolveGroup, slotForRole } from '../utils/raidGroups';
+import { RaidGroup } from '../types';
 
 interface Props {
   members: RosterMember[];
@@ -128,6 +131,61 @@ export function RaidBuilder({
   const addToComp = (member: RosterMember, slot: keyof GroupedRaidIds) => {
     setRaidComp((prev) => ({ ...prev, [slot]: [...prev[slot], member.id] }));
   };
+
+  // ─── Raid-together groups ──────────────────────────────────────────────────
+  const raidGroups = preferences.raidGroups;
+  const setRaidGroups = (next: RaidGroup[]) => onPreferencesChange({ ...preferences, raidGroups: next });
+
+  /** Groupmates (in the roster) who are not yet in the comp. */
+  const missingGroupmates = (member: RosterMember) => {
+    const group = groupForMember(raidGroups, member);
+    if (!group) return null;
+    const others = resolveGroup(group, members).found.filter((m) => m.id !== member.id && !selectedIds.has(m.id));
+    return others.length > 0 ? { group, others } : null;
+  };
+
+  const [pendingAdd, setPendingAdd] = useState<{
+    member: RosterMember;
+    slot: keyof GroupedRaidIds;
+    group: RaidGroup;
+    others: RosterMember[];
+  } | null>(null);
+
+  /** Every "add" button goes through here so a grouped player can't be added alone silently. */
+  const requestAdd = (member: RosterMember, slot: keyof GroupedRaidIds) => {
+    const missing = missingGroupmates(member);
+    if (missing) setPendingAdd({ member, slot, ...missing });
+    else addToComp(member, slot);
+  };
+
+  /** Adds the clicked player plus every groupmate (by their role), and un-benches them. */
+  const addWholeGroup = (member: RosterMember, slot: keyof GroupedRaidIds, others: RosterMember[]) => {
+    const comp = { tanks: [...raidComp.tanks], healers: [...raidComp.healers], dps: [...raidComp.dps] };
+    if (!selectedIds.has(member.id)) comp[slot].push(member.id);
+    others.forEach((m) => comp[slotForRole(m)].push(m.id));
+    const benched = new Set([member.id, ...others.map((m) => m.id)]);
+    onBuilderChange({
+      ...builder,
+      comp,
+      excludedIds: builder.excludedIds.filter((id) => !benched.has(id)),
+    });
+  };
+
+  const splitGroups = partialGroups(raidGroups, members, selectedIds);
+
+  const GroupChip = ({ member }: { member: RosterMember }) => {
+    const group = groupForMember(raidGroups, member);
+    if (!group) return null;
+    const others = resolveGroup(group, members).found.filter((m) => m.id !== member.id);
+    return (
+      <span
+        className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-full border border-purple-600/50 bg-purple-900/40 text-purple-200"
+        title={`Raids with: ${others.map((m) => m.name).join(', ') || 'nobody else signed up'}`}
+      >
+        <Link2 className="w-3 h-3" /> {group.name}
+      </span>
+    );
+  };
   const removeFromComp = (id: string, slot: keyof GroupedRaidIds) => {
     setRaidComp((prev) => ({ ...prev, [slot]: prev[slot].filter((x) => x !== id) }));
   };
@@ -227,6 +285,7 @@ export function RaidBuilder({
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-sm font-bold text-white truncate">{member.name}</span>
               <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
+              <GroupChip member={member} />
             </div>
             <div className="text-xs" style={{ color }}>{member.parsedSpec}</div>
           </div>
@@ -255,13 +314,14 @@ export function RaidBuilder({
             <span className="text-sm font-bold text-white truncate">{member.name}</span>
             <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
             <MissingBuffChip missing={missingNames} />
+            <GroupChip member={member} />
           </div>
           <div className="text-xs" style={{ color }}>{member.parsedSpec}</div>
         </div>
         <button onClick={() => excludePlayer(member.id)} className="text-gray-600 hover:text-yellow-400 transition-colors" title="Sit / exclude">
           <UserMinus className="w-3.5 h-3.5" />
         </button>
-        <button onClick={() => addToComp(member, slot)} className="text-xs text-yellow-400 font-bold hover:text-yellow-300 px-1">+</button>
+        <button onClick={() => requestAdd(member, slot)} className="text-xs text-yellow-400 font-bold hover:text-yellow-300 px-1">+</button>
       </div>
     );
   };
@@ -276,6 +336,80 @@ export function RaidBuilder({
 
   return (
     <div className="space-y-5">
+      {/* Raid-together alert: blocks adding a grouped player alone until you choose */}
+      {pendingAdd && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setPendingAdd(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl border border-purple-600/60 bg-gray-900 p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-black text-white flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-purple-400" />
+              {pendingAdd.member.name} raids with a group
+            </h3>
+            <p className="text-sm text-gray-300">
+              <span className="font-bold text-purple-300">{pendingAdd.group.name}</span> wants to raid together.
+              These players are not in the comp yet:
+            </p>
+            <div className="space-y-1.5">
+              {pendingAdd.others.map((m) => {
+                const avail = getAvailabilityForSlot(m, targetDay, targetTime);
+                return (
+                  <div key={m.id} className="flex items-center gap-2 rounded-lg border border-gray-700/40 bg-gray-800/50 px-3 py-1.5">
+                    <span>{CLASS_ICONS[m.parsedClass]}</span>
+                    <span className="text-sm font-bold text-white flex-1 truncate">{m.name}</span>
+                    <span className="text-xs" style={{ color: CLASS_COLORS[m.parsedClass] }}>{m.role === 'Unknown' ? 'role? → DPS' : m.role}</span>
+                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
+                    {excludedIds.has(m.id) && <span className="text-[11px] text-yellow-500">benched</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                autoFocus
+                onClick={() => { addWholeGroup(pendingAdd.member, pendingAdd.slot, pendingAdd.others); setPendingAdd(null); }}
+                className="w-full px-3 py-2 bg-purple-700 hover:bg-purple-600 text-white font-bold rounded-lg text-sm"
+              >
+                Add the whole group ({pendingAdd.others.length + 1})
+              </button>
+              <button
+                onClick={() => { addToComp(pendingAdd.member, pendingAdd.slot); setPendingAdd(null); }}
+                className="w-full px-3 py-2 bg-gray-700 hover:bg-gray-600 text-orange-300 rounded-lg text-sm"
+              >
+                Add only {pendingAdd.member.name} (split the group)
+              </button>
+              <button onClick={() => setPendingAdd(null)} className="w-full px-3 py-2 text-gray-400 hover:text-white text-sm">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Groups that ended up split (manual override, auto-fill, or benching) */}
+      {splitGroups.length > 0 && (
+        <div className="rounded-xl border border-purple-600/50 bg-purple-900/20 p-3 space-y-2">
+          {splitGroups.map(({ group, inComp, outOfComp }) => (
+            <div key={group.id} className="flex items-center gap-2 flex-wrap text-sm">
+              <AlertTriangle className="w-4 h-4 text-orange-400" />
+              <span className="text-purple-200">
+                <span className="font-bold">{group.name}</span> is split: {inComp.map((m) => m.name).join(', ')} in the comp,
+                {' '}<span className="text-orange-300">{outOfComp.map((m) => m.name).join(', ')}</span> left out.
+              </span>
+              <button
+                onClick={() => addWholeGroup(inComp[0], slotForRole(inComp[0]), outOfComp)}
+                className="ml-auto text-xs px-2 py-1 rounded bg-purple-700 hover:bg-purple-600 text-white"
+              >
+                Add the rest
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Controls */}
       <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
         <div className="rounded-2xl border border-gray-800 bg-gray-950/60 p-4 space-y-4">
@@ -466,6 +600,8 @@ export function RaidBuilder({
             </div>
           </div>
 
+          <RaidGroups groups={raidGroups} members={members} onChange={setRaidGroups} />
+
           {/* Excluded / Bench */}
           <div className="rounded-2xl border border-yellow-800/30 bg-yellow-950/10 p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -572,13 +708,14 @@ export function RaidBuilder({
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-sm font-bold text-white truncate">{m.name}</span>
                             <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
+                            <GroupChip member={m} />
                           </div>
                           <div className="text-xs" style={{ color }}>{m.parsedSpec}</div>
                         </div>
                         <button onClick={() => excludePlayer(m.id)} className="text-gray-600 hover:text-yellow-400 transition-colors" title="Sit"><UserMinus className="w-3.5 h-3.5" /></button>
                         <div className="flex gap-1">
                           {(['tanks', 'healers', 'dps'] as const).map((slot) => (
-                            <button key={slot} onClick={() => addToComp(m, slot)} className="text-xs px-2 py-1 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 transition-colors">
+                            <button key={slot} onClick={() => requestAdd(m, slot)} className="text-xs px-2 py-1 rounded bg-gray-700 hover:bg-gray-600 text-gray-300 transition-colors">
                               {slot === 'tanks' ? '🛡️' : slot === 'healers' ? '💚' : '⚔️'}
                             </button>
                           ))}

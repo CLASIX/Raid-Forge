@@ -113,9 +113,22 @@ export interface Preferences {
   disabledBuffIds: string[];
   /** Whether the buff coverage panel starts collapsed. */
   buffPanelCollapsed: boolean;
+  /** Players who want to raid together, entered by hand (not from the sheet). */
+  raidGroups: RaidGroup[];
+}
+
+/**
+ * A set of players who want to raid together. Members are stored by name
+ * (case-insensitive), not id, so the group survives re-importing the sheet.
+ */
+export interface RaidGroup {
+  id: string;
+  name: string;
+  memberNames: string[];
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
   disabledBuffIds: [],
   buffPanelCollapsed: false,
+  raidGroups: [],
 };

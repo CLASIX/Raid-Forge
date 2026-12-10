@@ -2,6 +2,7 @@ import {
   BuilderState,
   DEFAULT_PREFERENCES,
   Preferences,
+  RaidGroup,
   SavedComp,
   Day,
   DAYS,
@@ -132,7 +133,22 @@ export function revivePreferences(raw: unknown): Preferences {
     disabledBuffIds: idList(raw.disabledBuffIds),
     // Anything other than an explicit true means expanded.
     buffPanelCollapsed: raw.buffPanelCollapsed === true,
+    raidGroups: reviveRaidGroups(raw.raidGroups),
   };
+}
+
+function reviveRaidGroups(value: unknown): RaidGroup[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw): RaidGroup[] => {
+    if (!isRecord(raw)) return [];
+    const memberNames = idList(raw.memberNames);
+    if (memberNames.length === 0) return [];
+    return [{
+      id: asString(raw.id) || `group-${Math.random().toString(36).slice(2, 10)}`,
+      name: asString(raw.name).trim().slice(0, 40) || 'Group',
+      memberNames,
+    }];
+  });
 }
 
 /** Validates a saved comp; returns null when it's too damaged to load. */
