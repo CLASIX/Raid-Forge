@@ -135,6 +135,7 @@ export function getAvailabilityForSlot(member: RosterMember, day: Day, targetTim
       available: false,
       status: 'tooLate' as AvailabilityStatus,
       score: -100 - delta,
+      hoursOff: delta,
       label: `Prefers ${dayValue} — ${delta}hrs before ${targetTime}`,
       shortLabel: `Prefers ${dayValue}`,
       dayValue,
@@ -159,10 +160,21 @@ export function getAvailabilityForSlot(member: RosterMember, day: Day, targetTim
     available: false,
     status: 'tooEarly' as AvailabilityStatus,
     score: -50 - delta,
+    hoursOff: delta,
     label: `Prefers ${dayValue} — ${delta}hrs after ${targetTime}`,
     shortLabel: `Prefers ${dayValue}`,
     dayValue,
   };
+}
+
+/**
+ * Hours outside the ±1hr window, for players who listed a time that day but
+ * don't fit. Null when they're inside the window, not listed, or unparseable.
+ */
+export function hoursOutsideWindow(member: RosterMember, day: Day, time: string): number | null {
+  const result = getAvailabilityForSlot(member, day, time) as { available: boolean; hoursOff?: number };
+  if (result.available || result.hoursOff === undefined) return null;
+  return result.hoursOff - 1;
 }
 
 export function countWindowAvailability(members: RosterMember[], day: Day, time: string) {

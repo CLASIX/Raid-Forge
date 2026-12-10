@@ -14,7 +14,7 @@ import { autoBuildComp } from '../utils/autofill';
 import { buffsForMember, computeCoverage } from '../utils/buffs';
 import { BuffCoverage, MissingBuffChip } from './BuffCoverage';
 import { CLASS_COLORS, CLASS_ICONS, RAID_COMP_REQUIREMENTS } from '../utils/wowData';
-import { countWindowAvailability, getAvailabilityForSlot, sortMembersForWindow } from '../utils/availability';
+import { countWindowAvailability, getAvailabilityForSlot, hoursOutsideWindow, sortMembersForWindow } from '../utils/availability';
 import { CalendarDays, Clock3, Users, X, Wand2, AlertTriangle, UserMinus, UserPlus, Copy, Check, Link2 } from 'lucide-react';
 import { RaidGroups } from './RaidGroups';
 import { groupForMember, partialGroups, resolveGroup, slotForRole } from '../utils/raidGroups';
@@ -103,12 +103,30 @@ export function RaidBuilder({
 
   // Candidates must actually be available for the selected day/time window —
   // players with no listing that day (or listed too far off) are not shown.
-  const windowAvailablePool = activeMembersPool.filter(
-    (m) => getAvailabilityForSlot(m, targetDay, targetTime).available,
-  );
+  // The stretch slider widens this to players up to N hours outside their window.
+  const stretchHours = builder.stretchHours ?? 0;
+  const setStretchHours = (hours: number) => onBuilderChange({ ...builder, stretchHours: hours });
+  const fitsStretch = (m: RosterMember) => {
+    if (getAvailabilityForSlot(m, targetDay, targetTime).available) return true;
+    const off = hoursOutsideWindow(m, targetDay, targetTime);
+    return off !== null && off <= stretchHours;
+  };
+  const windowAvailablePool = activeMembersPool.filter(fitsStretch);
   const unavailableHiddenCount = activeMembersPool.filter(
+    (m) => !selectedIds.has(m.id) && !fitsStretch(m),
+  ).length;
+  const stretchedCount = windowAvailablePool.filter(
     (m) => !selectedIds.has(m.id) && !getAvailabilityForSlot(m, targetDay, targetTime).available,
   ).length;
+
+  /** "+3h early" / "+2h late" chip text for stretched players, else null. */
+  const stretchLabel = (m: RosterMember) => {
+    const off = hoursOutsideWindow(m, targetDay, targetTime);
+    if (off === null) return null;
+    const status = getAvailabilityForSlot(m, targetDay, targetTime).status;
+    // tooLate: raid starts after their time; tooEarly: raid starts before they're on.
+    return `${off}h ${status === 'tooEarly' ? 'before they log on' : 'after their time'}`;
+  };
 
   const availableTanks = sortMembersForWindow(windowAvailablePool.filter((m) => m.role === 'Tank' && !selectedIds.has(m.id)), targetDay, targetTime);
   const availableHealers = sortMembersForWindow(windowAvailablePool.filter((m) => m.role === 'Healer' && !selectedIds.has(m.id)), targetDay, targetTime);
@@ -274,6 +292,16 @@ export function RaidBuilder({
     return 'bg-gray-900/40 text-gray-500 border-gray-700/40';
   };
 
+  const StretchChip = ({ member }: { member: RosterMember }) => {
+    const label = stretchLabel(member);
+    if (!label) return null;
+    return (
+      <span className="text-[11px] px-1.5 py-0.5 rounded-full border border-orange-600/50 bg-orange-900/30 text-orange-300" title="Outside their availability window">
+        ⏱ {label}
+      </span>
+    );
+  };
+
   const SlotRow = ({ member, slot }: { member: RosterMember; slot: keyof GroupedRaidIds }) => {
     const color = CLASS_COLORS[member.parsedClass];
     const avail = getAvailabilityForSlot(member, targetDay, targetTime);
@@ -286,6 +314,7 @@ export function RaidBuilder({
               <span className="text-sm font-bold text-white truncate">{member.name}</span>
               <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
               <GroupChip member={member} />
+              <StretchChip member={member} />
             </div>
             <div className="text-xs" style={{ color }}>{member.parsedSpec}</div>
           </div>
@@ -315,6 +344,7 @@ export function RaidBuilder({
             <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
             <MissingBuffChip missing={missingNames} />
             <GroupChip member={member} />
+            <StretchChip member={member} />
           </div>
           <div className="text-xs" style={{ color }}>{member.parsedSpec}</div>
         </div>
@@ -463,6 +493,28 @@ export function RaidBuilder({
                   {RAID_TIME_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <label htmlFor="stretch" className="text-xs font-bold text-gray-400 uppercase tracking-wider">Stretch Availability</label>
+              <span className={`text-xs font-bold ${stretchHours > 0 ? 'text-orange-300' : 'text-gray-500'}`}>
+                {stretchHours === 0 ? 'Off (±1hr window only)' : `Up to ${stretchHours}h outside window${stretchedCount ? ` · ${stretchedCount} extra shown` : ''}`}
+              </span>
+            </div>
+            <input
+              id="stretch"
+              type="range"
+              min={0}
+              max={8}
+              step={1}
+              value={stretchHours}
+              onChange={(e) => setStretchHours(Number(e.target.value))}
+              className="w-full accent-orange-500"
+            />
+            <div className="flex justify-between text-[10px] text-gray-600 px-0.5">
+              {Array.from({ length: 9 }, (_, i) => <span key={i}>{i}h</span>)}
             </div>
           </div>
 
@@ -709,6 +761,7 @@ export function RaidBuilder({
                             <span className="text-sm font-bold text-white truncate">{m.name}</span>
                             <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
                             <GroupChip member={m} />
+                            <StretchChip member={m} />
                           </div>
                           <div className="text-xs" style={{ color }}>{m.parsedSpec}</div>
                         </div>

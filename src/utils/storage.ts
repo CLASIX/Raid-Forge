@@ -124,6 +124,10 @@ export function reviveBuilder(raw: unknown): BuilderState {
       dps: idList(rawComp.dps),
     },
     excludedIds: idList(raw.excludedIds),
+    stretchHours:
+      typeof raw.stretchHours === 'number' && Number.isFinite(raw.stretchHours)
+        ? Math.min(8, Math.max(0, Math.round(raw.stretchHours)))
+        : 0,
   };
 }
 

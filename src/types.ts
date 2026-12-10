@@ -84,6 +84,8 @@ export interface BuilderState {
   comp: RaidCompSelection;
   /** Stored as an array, not a Set, so it survives JSON round-tripping. */
   excludedIds: string[];
+  /** 0–8: also show players up to this many hours outside their ±1hr window. */
+  stretchHours: number;
 }
 
 export const DEFAULT_BUILDER_STATE: BuilderState = {
@@ -91,6 +93,7 @@ export const DEFAULT_BUILDER_STATE: BuilderState = {
   time: '8pm',
   comp: { tanks: [], healers: [], dps: [] },
   excludedIds: [],
+  stretchHours: 0,
 };
 
 /**
