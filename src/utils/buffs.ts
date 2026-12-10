@@ -24,35 +24,55 @@ export interface BuffDef {
   weight: number;
 }
 
+/**
+ * WoW: Forever (Alliance) raid buffs and debuffs.
+ *
+ * Sources (checked 2026-12-10):
+ *  - Wowhead Forever raid composition tool: wowhead.com/forever/raid-composition
+ *  - Wowhead / Icy Veins coverage of the Oct 15 build ("Many buffs now raid-wide")
+ *    and Forever class deep dives / hotfix notes.
+ *
+ * Forever-specific changes reflected here:
+ *  - Alliance can play Shaman (Dwarf only), so totems stay in the list.
+ *  - Windfury, Grace of Air, Strength of Earth, Trueshot Aura, Battle Shout,
+ *    Leader of the Pack and Moonkin Aura are raid-wide. Moonkin Aura is spell crit only.
+ *  - Blessing of Salvation was replaced by Salvation / Mass Salvation, which no
+ *    longer takes a blessing slot.
+ *  - Curse of Shadow was removed; Curse of the Elements now covers all magic.
+ *  - Winter's Chill, Improved Scorch and Shadow Weaving only benefit the caster,
+ *    so they are no longer listed as raid debuffs.
+ *  - Expose Armor was buffed (~5 Sunders) and no longer blocks Sunder Armor.
+ */
 export const BUFF_DEFS: BuffDef[] = [
   // ── Raid-wide buffs ────────────────────────────────────────────────────────
-  { id: 'arcane-intellect', name: 'Arcane Intellect', category: 'buff', className: 'Mage', weight: 3 },
-  { id: 'fortitude', name: 'Power Word: Fortitude', category: 'buff', className: 'Priest', weight: 3 },
-  { id: 'divine-spirit', name: 'Divine Spirit', category: 'buff', className: 'Priest', weight: 2 },
-  { id: 'shadow-protection', name: 'Shadow Protection', category: 'buff', className: 'Priest', weight: 2 },
-  { id: 'mark-of-the-wild', name: 'Mark of the Wild', category: 'buff', className: 'Druid', weight: 3 },
-  { id: 'blessing-of-kings', name: 'Blessing of Kings', category: 'buff', className: 'Paladin', preferredSpecs: ['protection', 'holy', 'retribution'], weight: 3 },
-  { id: 'blessing-of-wisdom', name: 'Blessing of Wisdom', category: 'buff', className: 'Paladin', weight: 2 },
-  { id: 'blessing-of-might', name: 'Blessing of Might', category: 'buff', className: 'Paladin', weight: 2 },
-  { id: 'blessing-of-salvation', name: 'Blessing of Salvation', category: 'buff', className: 'Paladin', weight: 2 },
+  { id: 'arcane-intellect', name: 'Arcane Brilliance', category: 'buff', className: 'Mage', weight: 3 },
+  { id: 'fortitude', name: 'Prayer of Fortitude', category: 'buff', className: 'Priest', weight: 3 },
+  { id: 'divine-spirit', name: 'Prayer of Spirit', category: 'buff', className: 'Priest', weight: 2 },
+  { id: 'shadow-protection', name: 'Prayer of Shadow Protection', category: 'buff', className: 'Priest', weight: 1 },
+  { id: 'mark-of-the-wild', name: 'Gift of the Wild', category: 'buff', className: 'Druid', weight: 3 },
+  { id: 'leader-of-the-pack', name: 'Leader of the Pack', category: 'buff', className: 'Druid', preferredSpecs: ['feral'], weight: 2 },
+  { id: 'moonkin-aura', name: 'Moonkin Aura (spell crit)', category: 'buff', className: 'Druid', preferredSpecs: ['balance'], weight: 2 },
+  { id: 'blessing-of-kings', name: 'Greater Blessing of Kings', category: 'buff', className: 'Paladin', weight: 3 },
+  { id: 'blessing-of-wisdom', name: 'Greater Blessing of Wisdom', category: 'buff', className: 'Paladin', weight: 2 },
+  { id: 'blessing-of-might', name: 'Greater Blessing of Might', category: 'buff', className: 'Paladin', weight: 2 },
+  { id: 'blessing-of-salvation', name: 'Mass Salvation', category: 'buff', className: 'Paladin', weight: 2 },
   { id: 'trueshot-aura', name: 'Trueshot Aura', category: 'buff', className: 'Hunter', preferredSpecs: ['marksmanship'], weight: 2 },
-  { id: 'aspect-of-the-wild', name: 'Aspect of the Wild', category: 'buff', className: 'Hunter', weight: 2 },
   { id: 'battle-shout', name: 'Battle Shout', category: 'buff', className: 'Warrior', weight: 2 },
-  { id: 'blood-pact', name: 'Blood Pact', category: 'buff', className: 'Warlock', weight: 2 },
-  { id: 'mana-spring', name: 'Mana Spring Totem', category: 'buff', className: 'Shaman', weight: 2 },
+  { id: 'blood-pact', name: 'Blood Pact (Imp)', category: 'buff', className: 'Warlock', weight: 1 },
+  { id: 'windfury-totem', name: 'Windfury Totem', category: 'buff', className: 'Shaman', preferredSpecs: ['enhancement'], weight: 3 },
   { id: 'strength-of-earth', name: 'Strength of Earth Totem', category: 'buff', className: 'Shaman', weight: 2 },
   { id: 'grace-of-air', name: 'Grace of Air Totem', category: 'buff', className: 'Shaman', weight: 2 },
-  { id: 'leader-of-the-pack', name: "Leader of the Pack", category: 'buff', className: 'Druid', preferredSpecs: ['feral'], weight: 2 },
-  { id: 'moonkin-aura', name: 'Moonkin Aura', category: 'buff', className: 'Druid', preferredSpecs: ['balance'], weight: 1 },
+  { id: 'mana-spring', name: 'Mana Spring Totem', category: 'buff', className: 'Shaman', preferredSpecs: ['restoration'], weight: 2 },
 
   // ── Debuffs on the target ──────────────────────────────────────────────────
   { id: 'sunder-armor', name: 'Sunder Armor', category: 'debuff', className: 'Warrior', weight: 2 },
+  { id: 'expose-armor', name: 'Expose Armor', category: 'debuff', className: 'Rogue', weight: 2 },
   { id: 'faerie-fire', name: 'Faerie Fire', category: 'debuff', className: 'Druid', weight: 1 },
   { id: 'curse-of-elements', name: 'Curse of the Elements', category: 'debuff', className: 'Warlock', weight: 2 },
-  { id: 'curse-of-shadow', name: 'Curse of Shadow', category: 'debuff', className: 'Warlock', weight: 2 },
-  { id: 'winters-chill', name: "Winter's Chill", category: 'debuff', className: 'Mage', preferredSpecs: ['frost'], weight: 2 },
-  { id: 'judgement-of-wisdom', name: 'Judgement of Wisdom', category: 'debuff', className: 'Paladin', weight: 1 },
-  { id: 'thunder-clap', name: 'Thunder Clap', category: 'debuff', className: 'Warrior', weight: 1 },
+  { id: 'curse-of-recklessness', name: 'Curse of Recklessness', category: 'debuff', className: 'Warlock', weight: 1 },
+  { id: 'improved-shadow-bolt', name: 'Improved Shadow Bolt', category: 'debuff', className: 'Warlock', preferredSpecs: ['destruction'], weight: 1 },
+  { id: 'hunters-mark', name: "Hunter's Mark", category: 'debuff', className: 'Hunter', weight: 1 },
+  { id: 'demoralizing-shout', name: 'Demoralizing Shout', category: 'debuff', className: 'Warrior', weight: 1 },
 ];
 
 export interface CoverageEntry {
