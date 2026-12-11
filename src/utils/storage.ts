@@ -3,6 +3,7 @@ import {
   DEFAULT_PREFERENCES,
   Preferences,
   RaidGroup,
+  RaidLogEntry,
   SavedComp,
   Day,
   DAYS,
@@ -128,6 +129,7 @@ export function reviveBuilder(raw: unknown): BuilderState {
       typeof raw.stretchHours === 'number' && Number.isFinite(raw.stretchHours)
         ? Math.min(8, Math.max(0, Math.round(raw.stretchHours)))
         : 0,
+    parties: Array.isArray(raw.parties) ? raw.parties.slice(0, 8).map(idList) : [],
   };
 }
 
@@ -138,7 +140,26 @@ export function revivePreferences(raw: unknown): Preferences {
     // Anything other than an explicit true means expanded.
     buffPanelCollapsed: raw.buffPanelCollapsed === true,
     raidGroups: reviveRaidGroups(raw.raidGroups),
+    raidLog: reviveRaidLog(raw.raidLog),
+    sheetUrl: asString(raw.sheetUrl),
   };
+}
+
+function reviveRaidLog(value: unknown): RaidLogEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw): RaidLogEntry[] => {
+    if (!isRecord(raw)) return [];
+    const loggedAt = asString(raw.loggedAt);
+    if (!loggedAt) return [];
+    return [{
+      id: asString(raw.id) || `log-${Math.random().toString(36).slice(2, 10)}`,
+      loggedAt,
+      day: DAYS.includes(raw.day as Day) ? (raw.day as Day) : DEFAULT_BUILDER_STATE.day,
+      time: asString(raw.time),
+      raided: idList(raw.raided),
+      sat: idList(raw.sat),
+    }];
+  });
 }
 
 function reviveRaidGroups(value: unknown): RaidGroup[] {

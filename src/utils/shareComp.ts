@@ -5,6 +5,8 @@ import {
   RaidSize,
   RosterMember,
 } from '../types';
+import { computeCoverage, POOL_LABELS } from './buffs';
+import { normalizeParties } from './parties';
 
 /**
  * Formats a raid comp as Discord-ready text.
@@ -38,6 +40,10 @@ export interface ShareCompInput {
   time: string;
   raidSize: RaidSize;
   requirements: { tanks: number; healers: number; dps: number };
+  /** Optional party layout (member ids per party). */
+  parties?: string[][];
+  /** Buffs switched off in Customize; they're left out of assignments. */
+  disabledBuffIds?: string[];
 }
 
 /**
@@ -60,6 +66,8 @@ export function buildDiscordText({
   time,
   raidSize,
   requirements,
+  parties = [],
+  disabledBuffIds = [],
 }: ShareCompInput): string {
   const byId = new Map(members.map((member) => [member.id, member]));
   const resolve = (ids: string[]) =>
@@ -76,7 +84,17 @@ export function buildDiscordText({
     const picked = resolve(comp[slot.key]);
     const required = requirements[slot.requiredKey];
     lines.push('', `${slot.emoji} **${slot.label} (${picked.length}/${required})**`);
-    lines.push(picked.length === 0 ? '_none yet_' : picked.map((m) => `• ${label(m)}`).join('\n'));
+    lines.push(
+      picked.length === 0
+        ? '_none yet_'
+        : picked
+            .map((m, i) => {
+              // Tank order matters: first is main tank, the rest off-tanks.
+              const tag = slot.key === 'tanks' ? (i === 0 ? ' (MT)' : ` (OT${picked.length > 2 ? i : ''})`) : '';
+              return `• ${label(m)}${tag}`;
+            })
+            .join('\n'),
+    );
 
     const missing = required - picked.length;
     if (missing > 0) shortages.push(`${missing} ${missing === 1 ? slot.singular : slot.label}`);
@@ -84,6 +102,33 @@ export function buildDiscordText({
 
   if (shortages.length > 0) {
     lines.push('', `**Still needed:** ${shortages.join(', ')}`);
+  }
+
+  // Assignments: who covers each limited buff (blessings, totems, curses).
+  const everyone = resolve([...comp.tanks, ...comp.healers, ...comp.dps]);
+  const coverage = computeCoverage(everyone, new Set(disabledBuffIds));
+  const pooled = coverage.entries.filter((e) => e.def.pool);
+  if (pooled.some((e) => e.assigned)) {
+    lines.push('', '📋 **Assignments**');
+    const poolOrder = [...new Set(pooled.map((e) => e.def.pool!))];
+    for (const pool of poolOrder) {
+      const parts = pooled
+        .filter((e) => e.def.pool === pool)
+        .map((e) => `${e.def.name.replace(/^Greater Blessing of /, '').replace(/ Totem$/, '')} → ${e.assigned ? e.assigned.name : '_nobody_'}`);
+      lines.push(`• ${POOL_LABELS[pool]}: ${parts.join(', ')}`);
+    }
+  }
+
+  const partyCount = Math.max(1, Math.round(raidSize / 5));
+  const layout = normalizeParties(parties, comp, partyCount);
+  if (layout.parties.some((p) => p.length > 0)) {
+    lines.push('', '👥 **Parties**');
+    layout.parties.forEach((ids, i) => {
+      if (ids.length) lines.push(`• Party ${i + 1}: ${resolve(ids).map((m) => m.name).join(', ')}`);
+    });
+    if (layout.unassigned.length) {
+      lines.push(`• Unassigned: ${resolve(layout.unassigned).map((m) => m.name).join(', ')}`);
+    }
   }
 
   const benched = resolve(excludedIds);
@@ -135,6 +180,7 @@ export function discordTextFrom(
   raidSize: RaidSize,
   builder: BuilderState,
   requirements: { tanks: number; healers: number; dps: number },
+  disabledBuffIds: string[] = [],
 ): string {
   return buildDiscordText({
     members,
@@ -144,5 +190,7 @@ export function discordTextFrom(
     time: builder.time,
     raidSize,
     requirements,
+    parties: builder.parties,
+    disabledBuffIds,
   });
 }

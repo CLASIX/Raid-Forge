@@ -24,7 +24,8 @@ import { RaidBuilder } from './components/RaidBuilder';
 import { ClassBreakdown } from './components/ClassBreakdown';
 import { PlayerAvailability } from './components/PlayerAvailability';
 import { countWindowAvailability } from './utils/availability';
-import { Users, Calendar, BarChart2, Swords, Shield, Upload, Download, RotateCcw, Check, AlertTriangle } from 'lucide-react';
+import { fetchRosterFromSheet } from './utils/sheetSync';
+import { Users, Calendar, BarChart2, Swords, Shield, Upload, Download, RotateCcw, Check, AlertTriangle, RefreshCw, Link } from 'lucide-react';
 
 type Tab = 'roster' | 'availability' | 'heatmap' | 'builder' | 'import';
 
@@ -45,7 +46,7 @@ export default function App() {
     () => restored?.members ?? parseRosterText(DEFAULT_CSV),
   );
   const [activeTab, setActiveTab] = useState<Tab>('roster');
-  const [raidSize, setRaidSize] = useState<RaidSize>(restored?.raidSize ?? 10);
+  const [raidSize, setRaidSize] = useState<RaidSize>(restored?.raidSize ?? 20);
   const [importSource, setImportSource] = useState(
     restored?.importSource ?? 'Built-in sample roster',
   );
@@ -131,6 +132,7 @@ export default function App() {
     setImportSource(snapshot.importSource);
     setBuilder(snapshot.builder);
     setPreferences(snapshot.preferences);
+    setSheetDraft(snapshot.preferences.sheetUrl);
     setSavedComps(snapshot.savedComps);
     setRestoreNote({ kind: 'ok', text: `Restored ${snapshot.members.length} members.` });
   };
@@ -146,6 +148,53 @@ export default function App() {
       setMembers(nextMembers);
       setImportSource(sourceLabel);
       setActiveTab('roster');
+    }
+  };
+
+  // ─── Google Sheet refresh ──────────────────────────────────────────────────
+  const [sheetDraft, setSheetDraft] = useState(preferences.sheetUrl);
+  const [syncing, setSyncing] = useState(false);
+
+  const refreshFromSheet = async (url = preferences.sheetUrl) => {
+    if (!url.trim()) return;
+    setSyncing(true);
+    try {
+      const fresh = await fetchRosterFromSheet(url);
+      const key = (m: RosterMember) => `${m.name.trim().toLowerCase()}|${m.timestamp}`;
+      const beforeKeys = new Set(members.map(key));
+      const afterKeys = new Set(fresh.map(key));
+      const added = fresh.filter((m) => !beforeKeys.has(key(m))).map((m) => m.name);
+      const removed = members.filter((m) => !afterKeys.has(key(m))).map((m) => m.name);
+      // Same signup row (same id) keeps any manual fixes you made to role/class/spec/note;
+      // availability always comes from the sheet.
+      setMembers((prev) => {
+        const old = new Map(prev.map((m) => [m.id, m]));
+        return fresh.map((m) => {
+          const before = old.get(m.id);
+          return before
+            ? { ...m, role: before.role, parsedClass: before.parsedClass, parsedSpec: before.parsedSpec, note: before.note }
+            : m;
+        });
+      });
+      setImportSource('Google Sheet (live link)');
+      if (url !== preferences.sheetUrl) setPreferences((prev) => ({ ...prev, sheetUrl: url.trim() }));
+      const list = (names: string[]) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` +${names.length - 5} more` : '');
+      const changes = [
+        added.length ? `added ${list(added)}` : '',
+        removed.length ? `removed ${list(removed)}` : '',
+      ].filter(Boolean).join('; ');
+      setRestoreNote({
+        kind: 'ok',
+        text: changes
+          ? `Refreshed ${fresh.length} signups — ${changes}.`
+          : /\/d\/e\//.test(url)
+            ? `No changes found (${fresh.length} signups). "Publish to web" links can lag a few minutes behind the sheet — try again shortly, or use the sheet's normal share link for instant updates.`
+            : `No changes found (${fresh.length} signups).`,
+      });
+    } catch (error) {
+      setRestoreNote({ kind: 'error', text: error instanceof Error ? error.message : 'Sheet refresh failed.' });
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -284,6 +333,17 @@ export default function App() {
             </span>
           )}
 
+          {preferences.sheetUrl && (
+            <button
+              onClick={() => refreshFromSheet()}
+              disabled={syncing}
+              className="flex items-center gap-1.5 text-gray-500 hover:text-yellow-400 disabled:opacity-50 transition-colors"
+              title="Pull the latest signups from your Google Sheet"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Refreshing…' : 'Refresh from sheet'}
+            </button>
+          )}
           <button
             onClick={handleExportBackup}
             className="flex items-center gap-1.5 text-gray-500 hover:text-yellow-400 transition-colors"
@@ -326,6 +386,40 @@ export default function App() {
                   Import your Google Form responses. Best option: download the Google Sheet as <span className="text-yellow-400 font-semibold">Microsoft Excel (.xlsx)</span> so the weekday columns stay perfectly aligned.
                 </p>
                 <p className="text-xs text-gray-500 mt-2">Current source: {importSource}</p>
+              </div>
+
+              <div className="mb-6 rounded-xl border border-yellow-700/40 bg-yellow-900/10 p-4 space-y-2">
+                <h3 className="text-sm font-bold text-yellow-300 flex items-center gap-2">
+                  <Link className="w-4 h-4" /> Live Google Sheet link
+                </h3>
+                <p className="text-xs text-gray-400">
+                  Paste your sheet link once, then use <span className="text-yellow-400">Refresh from sheet</span> (top right) each week.
+                  In Google Sheets: <span className="text-gray-300">File → Share → Publish to web → CSV</span>, and paste that link.
+                  Manual fixes to a player&apos;s role or spec are kept on refresh.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={sheetDraft}
+                    onChange={(e) => setSheetDraft(e.target.value)}
+                    placeholder="https://docs.google.com/spreadsheets/d/e/…/pub?output=csv"
+                    className="flex-1 min-w-0 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-yellow-500"
+                  />
+                  <button
+                    onClick={() => refreshFromSheet(sheetDraft)}
+                    disabled={syncing || !sheetDraft.trim()}
+                    className="px-3 py-2 bg-yellow-600 hover:bg-yellow-500 disabled:opacity-40 text-black font-bold rounded-lg text-sm whitespace-nowrap"
+                  >
+                    {syncing ? 'Loading…' : 'Save & load'}
+                  </button>
+                </div>
+                {preferences.sheetUrl && (
+                  <button
+                    onClick={() => { setPreferences((prev) => ({ ...prev, sheetUrl: '' })); setSheetDraft(''); }}
+                    className="text-[11px] text-gray-500 hover:text-red-300"
+                  >
+                    Forget saved link
+                  </button>
+                )}
               </div>
 
               <CSVImport onImport={handleImport} memberCount={members.length} />

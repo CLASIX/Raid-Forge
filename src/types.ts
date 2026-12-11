@@ -86,6 +86,8 @@ export interface BuilderState {
   excludedIds: string[];
   /** 0–8: also show players up to this many hours outside their ±1hr window. */
   stretchHours: number;
+  /** Party layout: member ids per party (raidSize / 5 parties). Unlisted comp members are unassigned. */
+  parties: string[][];
 }
 
 export const DEFAULT_BUILDER_STATE: BuilderState = {
@@ -94,6 +96,7 @@ export const DEFAULT_BUILDER_STATE: BuilderState = {
   comp: { tanks: [], healers: [], dps: [] },
   excludedIds: [],
   stretchHours: 0,
+  parties: [],
 };
 
 /**
@@ -118,6 +121,20 @@ export interface Preferences {
   buffPanelCollapsed: boolean;
   /** Players who want to raid together, entered by hand (not from the sheet). */
   raidGroups: RaidGroup[];
+  /** Attendance history, newest last. Names (not ids) so it survives re-imports. */
+  raidLog: RaidLogEntry[];
+  /** Google Sheet link used by "Refresh from sheet". */
+  sheetUrl: string;
+}
+
+export interface RaidLogEntry {
+  id: string;
+  /** ISO date the raid was logged. */
+  loggedAt: string;
+  day: Day;
+  time: string;
+  raided: string[];
+  sat: string[];
 }
 
 /**
@@ -134,4 +151,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   disabledBuffIds: [],
   buffPanelCollapsed: false,
   raidGroups: [],
+  raidLog: [],
+  sheetUrl: '',
 };

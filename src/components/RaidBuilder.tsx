@@ -14,7 +14,10 @@ import { autoBuildComp } from '../utils/autofill';
 import { buffsForMember, computeCoverage } from '../utils/buffs';
 import { BuffCoverage, MissingBuffChip } from './BuffCoverage';
 import { CLASS_COLORS, CLASS_ICONS, RAID_COMP_REQUIREMENTS } from '../utils/wowData';
-import { countWindowAvailability, getAvailabilityForSlot, hoursOutsideWindow, sortMembersForWindow } from '../utils/availability';
+import { getAvailabilityForSlot, hoursOutsideWindow, sortMembersForWindow } from '../utils/availability';
+import { PartyLayout } from './PartyLayout';
+import { RaidLog, satStreak } from './RaidLog';
+import { autoArrangeParties, normalizeParties, PARTY_SIZE } from '../utils/parties';
 import { CalendarDays, Clock3, Users, X, Wand2, AlertTriangle, UserMinus, UserPlus, Copy, Check, Link2 } from 'lucide-react';
 import { RaidGroups } from './RaidGroups';
 import { groupForMember, partialGroups, resolveGroup, slotForRole } from '../utils/raidGroups';
@@ -99,7 +102,6 @@ export function RaidBuilder({
 
   const selectedIds = new Set([...raidComp.tanks, ...raidComp.healers, ...raidComp.dps]);
   const activeMembersPool = members.filter((m) => !excludedIds.has(m.id));
-  const windowCounts = countWindowAvailability(activeMembersPool, targetDay, targetTime);
 
   // Candidates must actually be available for the selected day/time window —
   // players with no listing that day (or listed too far off) are not shown.
@@ -126,6 +128,14 @@ export function RaidBuilder({
     const status = getAvailabilityForSlot(m, targetDay, targetTime).status;
     // tooLate: raid starts after their time; tooEarly: raid starts before they're on.
     return `${off}h ${status === 'tooEarly' ? 'before they log on' : 'after their time'}`;
+  };
+
+  // Counts follow the stretch slider so the summary matches the candidate lists.
+  const windowCounts = {
+    total: windowAvailablePool.length,
+    tanks: windowAvailablePool.filter((m) => m.role === 'Tank').length,
+    healers: windowAvailablePool.filter((m) => m.role === 'Healer').length,
+    dps: windowAvailablePool.filter((m) => m.role === 'DPS').length,
   };
 
   const availableTanks = sortMembersForWindow(windowAvailablePool.filter((m) => m.role === 'Tank' && !selectedIds.has(m.id)), targetDay, targetTime);
@@ -274,7 +284,7 @@ export function RaidBuilder({
 
   const copyTimer = useRef<number | undefined>(undefined);
   const handleCopy = async () => {
-    const text = discordTextFrom(members, raidSize, builder, requirements);
+    const text = discordTextFrom(members, raidSize, builder, requirements, preferences.disabledBuffIds);
     const ok = await copyToClipboard(text);
     setCopyState(ok ? 'copied' : 'failed');
     window.clearTimeout(copyTimer.current);
@@ -290,6 +300,16 @@ export function RaidBuilder({
     if (status === 'tooEarly') return 'bg-orange-900/40 text-orange-300 border-orange-700/40';
     if (status === 'tooLate') return 'bg-orange-900/40 text-orange-300 border-orange-700/40';
     return 'bg-gray-900/40 text-gray-500 border-gray-700/40';
+  };
+
+  const SatChip = ({ member }: { member: RosterMember }) => {
+    const n = satStreak(preferences.raidLog, member.name);
+    if (n === 0) return null;
+    return (
+      <span className="text-[11px] px-1.5 py-0.5 rounded-full border border-sky-600/50 bg-sky-900/30 text-sky-300" title={`Sat out the last ${n} logged raid${n === 1 ? '' : 's'} they were available for`}>
+        sat {n}
+      </span>
+    );
   };
 
   const StretchChip = ({ member }: { member: RosterMember }) => {
@@ -345,6 +365,7 @@ export function RaidBuilder({
             <MissingBuffChip missing={missingNames} />
             <GroupChip member={member} />
             <StretchChip member={member} />
+            <SatChip member={member} />
           </div>
           <div className="text-xs" style={{ color }}>{member.parsedSpec}</div>
         </div>
@@ -357,6 +378,48 @@ export function RaidBuilder({
   };
 
   const excludedMembers = members.filter((m) => excludedIds.has(m.id));
+
+  // ─── Parties ───────────────────────────────────────────────────────────────
+  const partyCount = Math.max(1, Math.round(raidSize / PARTY_SIZE));
+  const layout = normalizeParties(builder.parties ?? [], raidComp, partyCount);
+  const resolveIds = (ids: string[]) => ids.map((id) => memberMap.get(id)).filter((m): m is RosterMember => Boolean(m));
+  const tankIdSet = new Set(raidComp.tanks);
+  const healerIdSet = new Set(raidComp.healers);
+  const setParties = (parties: string[][]) => onBuilderChange({ ...builder, parties });
+  const movePartyMember = (id: string, index: number) => {
+    const next = layout.parties.map((p) => p.filter((x) => x !== id));
+    if (index >= 0) {
+      if (next[index].length >= PARTY_SIZE) return;
+      next[index].push(id);
+    }
+    setParties(next);
+  };
+  const autoArrange = () =>
+    setParties(autoArrangeParties([...selectedTanks, ...selectedHealers, ...selectedDPS], tankIdSet, healerIdSet, partyCount));
+
+  // ─── Attendance ────────────────────────────────────────────────────────────
+  const pendingLog = totalInRaid === 0 ? null : {
+    raided: [...selectedTanks, ...selectedHealers, ...selectedDPS].map((m) => m.name),
+    sat: [...new Set([
+      ...windowAvailablePool.filter((m) => !selectedIds.has(m.id)).map((m) => m.name),
+      ...excludedMembers.map((m) => m.name),
+    ])],
+  };
+  const [logNote, setLogNote] = useState('');
+  const logRaid = () => {
+    if (!pendingLog) return;
+    onPreferencesChange({
+      ...preferences,
+      raidLog: [...preferences.raidLog, {
+        id: `log-${Date.now().toString(36)}`,
+        loggedAt: new Date().toISOString(),
+        day: targetDay,
+        time: targetTime,
+        ...pendingLog,
+      }],
+    });
+    setLogNote(`Logged: ${pendingLog.raided.length} raided, ${pendingLog.sat.length} sat.`);
+  };
 
   const roleSummaries = [
     { label: 'Tanks', icon: '🛡️', current: selectedTanks.length, required: requirements.tanks, color: 'text-blue-300', pool: windowCounts.tanks },
@@ -654,6 +717,14 @@ export function RaidBuilder({
 
           <RaidGroups groups={raidGroups} members={members} onChange={setRaidGroups} />
 
+          <RaidLog
+            log={preferences.raidLog}
+            pending={pendingLog}
+            onLog={logRaid}
+            onDelete={(id) => onPreferencesChange({ ...preferences, raidLog: preferences.raidLog.filter((e) => e.id !== id) })}
+          />
+          {logNote && <p className="text-[11px] text-green-400 -mt-2">{logNote}</p>}
+
           {/* Excluded / Bench */}
           <div className="rounded-2xl border border-yellow-800/30 bg-yellow-950/10 p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -762,6 +833,7 @@ export function RaidBuilder({
                             <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${getStatusClasses(avail.status)}`}>{avail.shortLabel}</span>
                             <GroupChip member={m} />
                             <StretchChip member={m} />
+                            <SatChip member={m} />
                           </div>
                           <div className="text-xs" style={{ color }}>{m.parsedSpec}</div>
                         </div>
@@ -782,6 +854,15 @@ export function RaidBuilder({
           )}
         </div>
       </div>
+      <PartyLayout
+        parties={layout.parties.map(resolveIds)}
+        unassigned={resolveIds(layout.unassigned)}
+        tankIds={tankIdSet}
+        healerIds={healerIdSet}
+        onMove={movePartyMember}
+        onAutoArrange={autoArrange}
+        onClear={() => setParties([])}
+      />
     </div>
   );
 }

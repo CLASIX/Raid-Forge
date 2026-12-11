@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { CLASS_ICONS } from '../utils/wowData';
-import { BUFF_DEFS, BuffDef, CoverageSummary } from '../utils/buffs';
+import { BUFF_DEFS, BuffDef, CoverageSummary, missingText } from '../utils/buffs';
 
 interface Props {
   coverage: CoverageSummary;
@@ -29,7 +29,7 @@ export function BuffCoverage({
   collapsed,
   onToggleCollapsed,
 }: Props) {
-  const { entries, coveredCount, totalCount, missingBuffs, missingDebuffs } = coverage;
+  const { entries, coveredCount, totalCount, missingBuffs, missingDebuffs, pools } = coverage;
   const [editing, setEditing] = React.useState(false);
 
   const groups: { label: string; defs: BuffDef[] }[] = [
@@ -165,7 +165,7 @@ export function BuffCoverage({
                     Missing buffs ({missingBuffs.length})
                   </div>
                   <div className="space-y-1">
-                    {missingBuffs.map(({ def }) => (
+                    {missingBuffs.map((entry) => { const { def } = entry; return (
                       <div
                         key={def.id}
                         className="flex items-center gap-2 rounded-lg border border-orange-800/30 bg-orange-950/20 px-2.5 py-1.5"
@@ -173,10 +173,10 @@ export function BuffCoverage({
                         <span className="text-xs">{CLASS_ICONS[def.className]}</span>
                         <span className="text-xs text-gray-300 truncate flex-1">{def.name}</span>
                         <span className="text-[11px] text-orange-400/80 whitespace-nowrap">
-                          needs {def.className}
+                          {missingText(entry)}
                         </span>
                       </div>
-                    ))}
+                    ); })}
                   </div>
                 </div>
               )}
@@ -187,7 +187,7 @@ export function BuffCoverage({
                     Missing debuffs ({missingDebuffs.length})
                   </div>
                   <div className="space-y-1">
-                    {missingDebuffs.map(({ def }) => (
+                    {missingDebuffs.map((entry) => { const { def } = entry; return (
                       <div
                         key={def.id}
                         className="flex items-center gap-2 rounded-lg border border-yellow-800/30 bg-yellow-950/10 px-2.5 py-1.5"
@@ -195,13 +195,32 @@ export function BuffCoverage({
                         <span className="text-xs">{CLASS_ICONS[def.className]}</span>
                         <span className="text-xs text-gray-300 truncate flex-1">{def.name}</span>
                         <span className="text-[11px] text-yellow-500/80 whitespace-nowrap">
-                          needs {def.className}
+                          {missingText(entry)}
                         </span>
                       </div>
-                    ))}
+                    ); })}
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Per-player limits: one blessing per paladin, one totem per element per shaman, one curse per warlock */}
+          {pools.some((p) => p.providers > 0 || p.wanted > 0) && (
+            <div className="flex flex-wrap gap-1.5">
+              {pools.map((p) => (
+                <span
+                  key={p.pool}
+                  title={`${p.providers} player${p.providers === 1 ? '' : 's'} can provide ${p.label.toLowerCase()}; each covers one`}
+                  className={`text-[11px] px-1.5 py-0.5 rounded border ${
+                    p.covered === p.wanted
+                      ? 'border-green-800/40 bg-green-950/30 text-green-300/90'
+                      : 'border-orange-800/40 bg-orange-950/20 text-orange-300'
+                  }`}
+                >
+                  {p.label}: {p.covered}/{p.wanted}
+                </span>
+              ))}
             </div>
           )}
 
@@ -217,10 +236,11 @@ export function BuffCoverage({
                   .map((entry) => (
                     <span
                       key={entry.def.id}
-                      title={`${entry.providers.map((p) => p.name).join(', ')}`}
+                      title={entry.def.pool && entry.assigned ? `Assigned: ${entry.assigned.name}` : entry.providers.map((p) => p.name).join(', ')}
                       className="text-[11px] px-1.5 py-0.5 rounded border border-green-800/40 bg-green-950/30 text-green-300/90"
                     >
                       {entry.def.name}
+                      {entry.def.pool && entry.assigned && <span className="text-green-500/70"> · {entry.assigned.name}</span>}
                     </span>
                   ))}
               </div>
