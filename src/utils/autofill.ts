@@ -1,9 +1,21 @@
 import { Day, RaidCompSelection, RosterMember } from '../types';
-import { getAvailabilityForSlot } from './availability';
-import { buffsForMember, prefersSpecFor } from './buffs';
+import { getAvailabilityForSlot, hoursOutsideWindow } from './availability';
+import { computeCoverage, prefersSpecFor } from './buffs';
 
 /**
- * Buff-aware auto-fill.
+ * Buff-aware auto-fill, using WoW: Forever rules.
+ *
+ * A candidate's buff value is the real coverage gain from adding them, computed
+ * with the same per-player limits as the coverage panel: one Greater Blessing per
+ * paladin, one totem per element per shaman (Windfury and Grace of Air are both
+ * Air), one curse per warlock, and talent buffs only from the right spec. So a
+ * second shaman is still wanted while an Air totem is uncovered, and a fourth
+ * paladin isn't once Kings/Wisdom/Might are all taken.
+ *
+ * Players outside their availability window are eligible up to `stretchHours`
+ * (the Raid Builder slider), but always rank below in-window players unless
+ * they bring a buff nobody else can.
+ *
  *
  * The old fill was `pool.slice(0, count)`: it took the first N in sort order, so
  * it would hand you five warriors and no shaman. This fills each role by a score
@@ -21,6 +33,8 @@ export interface AutoFillInput {
   excludedIds: string[];
   /** Buffs the user switched off; ignored when scoring so they can't skew picks. */
   disabledBuffIds?: string[];
+  /** Matches the Raid Builder stretch slider: hours outside the ±1hr window allowed. */
+  stretchHours?: number;
 }
 
 /** Higher is better: exact match > open availability > within an hour. */
@@ -33,8 +47,11 @@ function availabilityScore(member: RosterMember, day: Day, time: string): number
       return 2.5;
     case 'within1hr':
       return 1.5;
-    default:
-      return 0;
+    default: {
+      // Stretched in: a clear step below anyone in-window, worse the further out.
+      const off = hoursOutsideWindow(member, day, time) ?? 8;
+      return -5 - 2 * off;
+    }
   }
 }
 
@@ -45,37 +62,45 @@ export function autoBuildComp({
   time,
   excludedIds,
   disabledBuffIds = [],
+  stretchHours = 0,
 }: AutoFillInput): RaidCompSelection {
   const excluded = new Set(excludedIds);
   const disabledBuffs = new Set(disabledBuffIds);
 
-  // Only players who are actually available for this window are eligible — same
-  // rule the candidate lists use.
-  const pool = members.filter(
-    (member) => !excluded.has(member.id) && getAvailabilityForSlot(member, day, time).available,
-  );
+  // Same eligibility as the candidate lists: in-window, or within the stretch.
+  const fits = (member: RosterMember) => {
+    if (getAvailabilityForSlot(member, day, time).available) return true;
+    const off = hoursOutsideWindow(member, day, time);
+    return off !== null && off <= stretchHours;
+  };
+  const pool = members.filter((member) => !excluded.has(member.id) && fits(member));
 
-  const covered = new Set<string>();
+  const picked: RosterMember[] = [];
   const taken = new Set<string>();
   const classCounts = new Map<string, number>();
   const comp: RaidCompSelection = { tanks: [], healers: [], dps: [] };
 
-  const scoreOf = (member: RosterMember): number => {
-    const newBuffs = buffsForMember(member, disabledBuffs).filter((def) => !covered.has(def.id));
-    const buffValue = newBuffs.reduce(
-      (total, def) => total + def.weight + (prefersSpecFor(def, member) ? 0.5 : 0),
+  /** Total weight of buffs/debuffs covered, honouring Forever's per-player limits. */
+  const coveredWeight = (group: RosterMember[]) =>
+    computeCoverage(group, disabledBuffs).entries.reduce(
+      (total, entry) => total + (entry.covered ? entry.def.weight : 0),
       0,
     );
 
-    // Coverage saturates: once every buff a class brings is covered, a pure buff
-    // score leaves candidates tied and the tie-break would stack one class (six
-    // druids, no shaman). Reward classes not yet in the comp, penalise repeats.
+  const scoreOf = (member: RosterMember, baseline: number): number => {
+    const gain = coveredWeight([...picked, member]) - baseline;
+    // Small nudge toward the spec that's best at what it newly covers.
+    const after = computeCoverage([...picked, member], disabledBuffs);
+    const specBonus = after.entries.some((e) => e.assigned?.id === member.id && prefersSpecFor(e.def, member)) ? 0.5 : 0;
+
+    // Coverage saturates: once every buff is covered, reward classes not yet in
+    // the comp and penalise repeats so it doesn't stack one class.
     const alreadyOfClass = classCounts.get(member.parsedClass) ?? 0;
     const diversity = alreadyOfClass === 0 ? 3 : -0.75 * alreadyOfClass;
 
-    // Buffs dominate headcount: 10x weight, so covering a missing shaman totem
-    // beats a marginally better availability match.
-    return buffValue * 10 + diversity + availabilityScore(member, day, time);
+    // Buffs dominate headcount: 10x weight, so covering a missing totem beats a
+    // marginally better availability match.
+    return (gain + specBonus) * 10 + diversity + availabilityScore(member, day, time);
   };
 
   const fillRole = (role: RosterMember['role'], slot: keyof RaidCompSelection, needed: number) => {
@@ -83,16 +108,15 @@ export function autoBuildComp({
       const candidates = pool.filter((member) => member.role === role && !taken.has(member.id));
       if (candidates.length === 0) break;
 
-      // Re-scored every iteration: `covered` and `classCounts` change with each
-      // pick, and scoring once up front would let six paladins each claim to
-      // bring all four blessings.
+      // Re-scored every pick: coverage and class counts change as the comp grows.
+      const baseline = coveredWeight(picked);
       const best = candidates
-        .map((member) => ({ member, score: scoreOf(member) }))
+        .map((member) => ({ member, score: scoreOf(member, baseline) }))
         .sort((a, b) => b.score - a.score || a.member.id.localeCompare(b.member.id))[0];
 
       comp[slot].push(best.member.id);
       taken.add(best.member.id);
-      buffsForMember(best.member, disabledBuffs).forEach((def) => covered.add(def.id));
+      picked.push(best.member);
       classCounts.set(best.member.parsedClass, (classCounts.get(best.member.parsedClass) ?? 0) + 1);
     }
   };

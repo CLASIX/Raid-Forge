@@ -239,6 +239,7 @@ export function RaidBuilder({
         time: targetTime,
         excludedIds: builder.excludedIds,
         disabledBuffIds: preferences.disabledBuffIds,
+        stretchHours,
       }),
     );
   };
